@@ -1,0 +1,626 @@
+
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>NZB | Expedição Mobile</title>
+
+  <script src="https://unpkg.com/html5-qrcode"></script>
+
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      padding: 18px;
+      background: #f1f4f8;
+      color: #172033;
+      font-family: Arial, sans-serif;
+    }
+
+    .container {
+      max-width: 520px;
+      margin: auto;
+    }
+
+    .topo {
+      background: #142b4a;
+      color: white;
+      padding: 23px;
+      border-radius: 16px;
+      margin-bottom: 18px;
+    }
+
+    .topo h1 {
+      margin: 0;
+      font-size: 23px;
+    }
+
+    .topo p {
+      margin: 8px 0 0;
+      color: #cbd8e8;
+      font-size: 13px;
+    }
+
+    .card {
+      background: white;
+      padding: 19px;
+      border-radius: 15px;
+      margin-bottom: 16px;
+      box-shadow: 0 3px 12px rgba(0,0,0,.05);
+    }
+
+    label {
+      display: block;
+      font-size: 13px;
+      font-weight: bold;
+      margin: 13px 0 7px;
+    }
+
+    select, input {
+      width: 100%;
+      padding: 14px;
+      border: 1px solid #d8dee8;
+      border-radius: 9px;
+      font-size: 16px;
+      background: white;
+    }
+
+    button {
+      width: 100%;
+      border: none;
+      border-radius: 10px;
+      padding: 15px;
+      margin-top: 12px;
+      font-size: 15px;
+      font-weight: bold;
+      cursor: pointer;
+    }
+
+    .principal {
+      background: #1769d2;
+      color: white;
+    }
+
+    .secundario {
+      background: #e8edf4;
+      color: #26364c;
+    }
+
+    button:disabled {
+      opacity: .5;
+      cursor: not-allowed;
+    }
+
+    #leitor {
+      width: 100%;
+      margin-top: 15px;
+      overflow: hidden;
+      border-radius: 12px;
+    }
+
+    #mensagem {
+      display: none;
+      padding: 14px;
+      border-radius: 10px;
+      margin-top: 14px;
+      font-size: 14px;
+      line-height: 1.5;
+      overflow-wrap: anywhere;
+    }
+
+    .sucesso {
+      display: block !important;
+      background: #e3f7eb;
+      color: #146c38;
+    }
+
+    .erro {
+      display: block !important;
+      background: #fde8e8;
+      color: #a32323;
+    }
+
+    .aviso {
+      display: block !important;
+      background: #fff3d8;
+      color: #79530b;
+    }
+
+    .status {
+      font-size: 12px;
+      color: #66758a;
+      text-align: center;
+      margin-top: 12px;
+    }
+
+    .rodape {
+      text-align: center;
+      font-size: 11px;
+      color: #8792a2;
+      padding: 12px;
+    }
+  </style>
+</head>
+
+<body>
+
+<div class="container">
+
+  <header class="topo">
+    <h1>NZB | EXPEDIÇÃO</h1>
+    <p>Controle de bipagem de pacotes Mercado Livre</p>
+  </header>
+
+  <section class="card">
+
+    <h3>Identificação da expedição</h3>
+
+    <label for="funcionario">Funcionário</label>
+    <select id="funcionario">
+      <option value="">Carregando funcionários...</option>
+    </select>
+
+    <label for="palete">Palete</label>
+    <select id="palete">
+      <option value="">Carregando paletes...</option>
+    </select>
+
+    <button class="principal" id="btnAbrir" onclick="abrirCamera()">
+      ABRIR CÂMERA
+    </button>
+
+    <button class="secundario" id="btnFechar"
+      onclick="fecharCamera()" disabled>
+      FECHAR CÂMERA
+    </button>
+
+    <div id="leitor"></div>
+
+    <div class="status" id="statusCamera">
+      Aguardando configuração.
+    </div>
+
+  </section>
+
+  <section class="card">
+
+    <h3>Digitação manual</h3>
+
+    <label for="codigoManual">Código da etiqueta</label>
+    <input
+      id="codigoManual"
+      type="text"
+      placeholder="Digite ou cole o código"
+      autocomplete="off"
+    >
+
+    <button class="secundario" onclick="registrarManual()">
+      REGISTRAR CÓDIGO
+    </button>
+
+    <div id="mensagem"></div>
+
+  </section>
+
+  <div class="rodape">
+    NZB Embalagens · Sistema de Expedição
+  </div>
+
+</div>
+
+<script>
+  const API_URL =
+    "https://script.google.com/macros/s/AKfycbzdjDLOJTNVCYgjav3nQZLyE9BZLc0d5HM32k9Htu3vcnvTf6PRmtEAvLxtgvDvwpDF/exec";
+
+  window.NZBCallbacks = {};
+
+  let contadorCallback = 0;
+  let leitorQR = null;
+  let cameraAberta = false;
+  let processando = false;
+
+  // ==================================================
+  // COMUNICAÇÃO COM GOOGLE APPS SCRIPT
+  // ==================================================
+
+  function chamarAPI(parametros) {
+
+    return new Promise(function(resolve, reject) {
+
+      const nomeCallback =
+        "cb_" + Date.now() + "_" + (++contadorCallback);
+
+      const script = document.createElement("script");
+
+      let finalizado = false;
+
+      const temporizador = setTimeout(function() {
+        finalizar(new Error("Tempo de resposta excedido. Verifique a conexão."));
+      }, 20000);
+
+      function finalizar(erro, resposta) {
+
+        if (finalizado) return;
+
+        finalizado = true;
+        clearTimeout(temporizador);
+
+        delete window.NZBCallbacks[nomeCallback];
+
+        if (script.parentNode) {
+          script.parentNode.removeChild(script);
+        }
+
+        if (erro) {
+          reject(erro);
+        } else {
+          resolve(resposta);
+        }
+      }
+
+      window.NZBCallbacks[nomeCallback] = function(resposta) {
+        finalizar(null, resposta);
+      };
+
+      const consulta = new URLSearchParams(parametros);
+
+      consulta.set("api", "1");
+      consulta.set("callback", "NZBCallbacks." + nomeCallback);
+      consulta.set("_", String(Date.now()));
+
+      script.src = API_URL + "?" + consulta.toString();
+
+      script.onerror = function() {
+        finalizar(new Error("Não foi possível acessar o servidor NZB."));
+      };
+
+      document.head.appendChild(script);
+    });
+  }
+
+  // ==================================================
+  // CARREGAR FUNCIONÁRIOS E PALETES
+  // ==================================================
+
+  async function carregarConfiguracoes() {
+
+    const funcionario = document.getElementById("funcionario");
+    const palete = document.getElementById("palete");
+
+    try {
+
+      const resposta = await chamarAPI({
+        acao: "config"
+      });
+
+      if (!resposta.sucesso) {
+        throw new Error(resposta.mensagem || "Erro ao consultar configurações.");
+      }
+
+      const dados = resposta.dados;
+
+      funcionario.innerHTML =
+        '<option value="">Selecione seu nome</option>';
+
+      palete.innerHTML =
+        '<option value="">Selecione o palete</option>';
+
+      dados.funcionarios.forEach(function(nome) {
+        const opcao = document.createElement("option");
+        opcao.value = nome;
+        opcao.textContent = nome;
+        funcionario.appendChild(opcao);
+      });
+
+      dados.paletes.forEach(function(numero) {
+        const opcao = document.createElement("option");
+        opcao.value = numero;
+        opcao.textContent = "Palete " + numero;
+        palete.appendChild(opcao);
+      });
+
+      if (!dados.funcionarios.length || !dados.paletes.length) {
+        mostrarMensagem(
+          "Não existem funcionários ativos ou paletes abertos cadastrados.",
+          "aviso"
+        );
+      }
+
+      document.getElementById("statusCamera").textContent =
+        "Configurações carregadas. Selecione funcionário e palete.";
+
+    } catch (erro) {
+
+      mostrarMensagem(erro.message, "erro");
+
+      document.getElementById("statusCamera").textContent =
+        "Falha ao carregar configurações.";
+
+    }
+  }
+
+  // ==================================================
+  // ABRIR CÂMERA
+  // ==================================================
+
+  async function abrirCamera() {
+
+    if (cameraAberta) return;
+
+    const funcionario = document.getElementById("funcionario").value;
+    const palete = document.getElementById("palete").value;
+
+    if (!funcionario || !palete) {
+      mostrarMensagem("Selecione o funcionário e o palete.", "aviso");
+      return;
+    }
+
+    if (!window.Html5Qrcode) {
+      mostrarMensagem("Biblioteca do leitor não carregou. Atualize a página.", "erro");
+      return;
+    }
+
+    if (!window.isSecureContext) {
+      mostrarMensagem("A câmera precisa de uma página HTTPS segura.", "erro");
+      return;
+    }
+
+    try {
+
+      limparMensagem();
+
+      leitorQR = new Html5Qrcode("leitor");
+
+      document.getElementById("btnAbrir").disabled = true;
+
+      await leitorQR.start(
+        { facingMode: "environment" },
+        {
+          fps: 12,
+          qrbox: function(largura, altura) {
+            const lado = Math.floor(Math.min(largura, altura) * 0.75);
+            return { width: lado, height: lado };
+          },
+          aspectRatio: 1.0
+        },
+        function(codigo) {
+          receberLeitura(codigo);
+        },
+        function() {
+          // Erros de leitura individuais são normais.
+        }
+      );
+
+      cameraAberta = true;
+
+      document.getElementById("btnFechar").disabled = false;
+      document.getElementById("statusCamera").textContent =
+        "Câmera ativa. Aponte para a etiqueta.";
+
+    } catch (erro) {
+
+      document.getElementById("btnAbrir").disabled = false;
+
+      mostrarMensagem(
+        "Não foi possível abrir a câmera. Verifique a permissão do navegador e tente novamente. Detalhe: " +
+        (erro.message || erro),
+        "erro"
+      );
+
+      document.getElementById("statusCamera").textContent =
+        "Câmera desligada.";
+
+    }
+  }
+
+  // ==================================================
+  // FECHAR CÂMERA
+  // ==================================================
+
+  async function fecharCamera() {
+
+    if (!leitorQR || !cameraAberta) return;
+
+    try {
+
+      await leitorQR.stop();
+      leitorQR.clear();
+
+    } catch (erro) {
+      console.warn(erro);
+    }
+
+    leitorQR = null;
+    cameraAberta = false;
+
+    document.getElementById("btnAbrir").disabled = false;
+    document.getElementById("btnFechar").disabled = true;
+
+    document.getElementById("statusCamera").textContent =
+      "Câmera desligada.";
+  }
+
+  // ==================================================
+  // RECEBER LEITURA DA CÂMERA
+  // ==================================================
+
+  async function receberLeitura(codigo) {
+
+    if (processando) return;
+
+    processando = true;
+
+    await enviarBipagem(codigo);
+
+    setTimeout(function() {
+      processando = false;
+    }, 1200);
+  }
+
+  // ==================================================
+  // REGISTRO MANUAL
+  // ==================================================
+
+  async function registrarManual() {
+
+    const campo = document.getElementById("codigoManual");
+    const codigo = campo.value.trim();
+
+    if (!codigo) {
+      mostrarMensagem("Digite o código da etiqueta.", "aviso");
+      return;
+    }
+
+    if (processando) return;
+
+    processando = true;
+
+    await enviarBipagem(codigo);
+
+    campo.value = "";
+    processando = false;
+  }
+
+  // ==================================================
+  // ENVIAR BIPAGEM PARA A PLANILHA
+  // ==================================================
+
+  async function enviarBipagem(codigo) {
+
+    const funcionario = document.getElementById("funcionario").value;
+    const palete = document.getElementById("palete").value;
+
+    if (!funcionario || !palete) {
+      mostrarMensagem("Selecione funcionário e palete.", "aviso");
+      return;
+    }
+
+    try {
+
+      const resposta = await chamarAPI({
+        acao: "registrar",
+        codigo: codigo,
+        funcionario: funcionario,
+        palete: palete
+      });
+
+      if (!resposta.sucesso) {
+        throw new Error(resposta.mensagem || "Erro ao registrar.");
+      }
+
+      const resultado = resposta.dados;
+
+      if (resultado.sucesso) {
+
+        mostrarMensagem(
+          "✓ PACOTE REGISTRADO<br>" +
+          "Código: " + escaparHTML(resultado.codigo) + "<br>" +
+          "Funcionário: " + escaparHTML(resultado.funcionario) + "<br>" +
+          "Palete: " + escaparHTML(resultado.palete),
+          "sucesso"
+        );
+
+        tocarSom(true);
+
+      } else {
+
+        mostrarMensagem(
+          resultado.mensagem || "Etiqueta não registrada.",
+          "erro"
+        );
+
+        tocarSom(false);
+      }
+
+    } catch (erro) {
+
+      mostrarMensagem(erro.message || "Falha ao registrar a etiqueta.", "erro");
+      tocarSom(false);
+
+    }
+  }
+
+  // ==================================================
+  // MENSAGENS
+  // ==================================================
+
+  function mostrarMensagem(texto, tipo) {
+
+    const caixa = document.getElementById("mensagem");
+
+    caixa.className = tipo;
+    caixa.innerHTML = texto;
+  }
+
+  function limparMensagem() {
+
+    const caixa = document.getElementById("mensagem");
+
+    caixa.className = "";
+    caixa.textContent = "";
+  }
+
+  function escaparHTML(valor) {
+
+    return String(valor).replace(/[&<>"']/g, function(caractere) {
+      return {
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        '"': "&quot;",
+        "'": "&#39;"
+      }[caractere];
+    });
+  }
+
+  // ==================================================
+  // SOM DE CONFIRMAÇÃO
+  // ==================================================
+
+  function tocarSom(sucesso) {
+
+    try {
+
+      const audio = new AudioContext();
+      const oscilador = audio.createOscillator();
+      const volume = audio.createGain();
+
+      oscilador.connect(volume);
+      volume.connect(audio.destination);
+
+      oscilador.frequency.value = sucesso ? 880 : 220;
+      volume.gain.value = 0.12;
+
+      oscilador.start();
+
+      setTimeout(function() {
+        oscilador.stop();
+        audio.close();
+      }, 180);
+
+    } catch (erro) {
+      // Som é opcional.
+    }
+  }
+
+  // ==================================================
+  // INICIAR
+  // ==================================================
+
+  document.addEventListener("DOMContentLoaded", function() {
+    carregarConfiguracoes();
+  });
+
+  window.addEventListener("beforeunload", function() {
+    if (leitorQR && cameraAberta) {
+      leitorQR.stop().catch(function() {});
+    }
+  });
+</script>
+
+</body>
+</html>
